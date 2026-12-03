@@ -110,7 +110,7 @@ Designed with normalized relational tables supporting **Soft Delete** (`is_delet
 ## 📌 Project Status
 
 - [x] Project Proposal & System Architecture Planning
-- [ ] Database Schema & ERD Implementation
+- [x] Database Schema & ERD Implementation
 - [ ] Core MVC Scaffolding & User Authentication
 - [ ] Skill CRUD (Search, Update, Soft Delete) & Escrow Calculation
 - [ ] Third-Party Integrations (ZXing QR, OpenPDF, Charts)
