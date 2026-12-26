@@ -9,48 +9,102 @@ import model.User;
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
-import java.math.BigDecimal;
 import java.sql.SQLException;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Role-based main application window for Students and Administrators.
+ * Role-based tabbed main window for SkillLedger supporting Search/Filter, Add, Edit,
+ * Soft Delete, and Admin Restore workflows.
  */
 public class SkillLedgerFrame extends JFrame {
 
+    private static final DateTimeFormatter DATE_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+    private static final String ALL_CATEGORIES = "All Categories";
+    private static final String ALL_OPTION = "All";
+
     private final User currentUser;
     private final SkillLedgerController controller = new SkillLedgerController();
-    private final DefaultTableModel tableModel = new DefaultTableModel() {
-        @Override
-        public boolean isCellEditable(int row, int column) {
-            return false;
-        }
-    };
-    private final JTable dataTable = new JTable(tableModel);
-    private final JTextField userIdField;
+
+    // Skill Marketplace state
+    private final DefaultTableModel skillTableModel = createReadOnlyTableModel(
+            "ID", "Title", "Category", "Difficulty", "Rate/Hr", "Tutor", "Tier", "Status"
+    );
+    private final JTable skillTable = new JTable(skillTableModel);
+    private final JTextField skillKeywordField = new JTextField(14);
+    private final JComboBox<String> skillCategoryBox = new JComboBox<>();
+    private final JComboBox<String> skillDifficultyBox = new JComboBox<>(
+            new String[]{ALL_OPTION, "BEGINNER", "INTERMEDIATE", "ADVANCED"}
+    );
+    private final JComboBox<String> skillTierBox = new JComboBox<>(
+            new String[]{ALL_OPTION, "BRONZE", "SILVER", "GOLD"}
+    );
+    private final JCheckBox skillShowDeletedBox = new JCheckBox("Show Deleted");
+    private List<Skill> displayedSkills = new ArrayList<>();
+
+    // Bookings state
+    private final DefaultTableModel bookingTableModel = createReadOnlyTableModel(
+            "ID", "Skill", "Learner", "Tutor", "Session", "Hours", "Credits", "Status", "QR Verified"
+    );
+    private final JTable bookingTable = new JTable(bookingTableModel);
+    private final JTextField bookingKeywordField = new JTextField(16);
+    private final JComboBox<String> bookingStatusBox = new JComboBox<>(
+            new String[]{ALL_OPTION, "PENDING", "CONFIRMED", "COMPLETED", "CANCELLED"}
+    );
+
+    // Ledger state
+    private final DefaultTableModel ledgerTableModel = createReadOnlyTableModel(
+            "TX ID", "User ID", "Booking ID", "Type", "Amount", "Remarks", "Created At"
+    );
+    private final JTable ledgerTable = new JTable(ledgerTableModel);
+    private final JTextField ledgerUserIdField;
+
+    // Admin User Management state
+    private final DefaultTableModel userTableModel = createReadOnlyTableModel(
+            "ID", "Full Name", "Matric No", "Email", "Role", "Available", "Escrow", "Tier", "Status"
+    );
+    private final JTable userTable = new JTable(userTableModel);
+    private final JTextField userKeywordField = new JTextField(16);
+    private final JCheckBox userShowDeletedBox = new JCheckBox("Show Deleted");
+    private List<User> displayedUsers = new ArrayList<>();
 
     public SkillLedgerFrame(User currentUser) {
         this.currentUser = currentUser;
-        this.userIdField = new JTextField(String.valueOf(currentUser.getUserId()), 6);
+        this.ledgerUserIdField = new JTextField(String.valueOf(currentUser.getUserId()), 6);
 
         setTitle(currentUser.getDashboardTitle());
-        setSize(940, 560);
+        setSize(1080, 620);
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setLocationRelativeTo(null);
 
-        dataTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        dataTable.setRowHeight(24);
-        dataTable.getTableHeader().setReorderingAllowed(false);
+        configureTable(skillTable);
+        configureTable(bookingTable);
+        configureTable(ledgerTable);
+        configureTable(userTable);
 
         JPanel root = new JPanel(new BorderLayout(8, 8));
         root.add(buildHeaderBar(), BorderLayout.NORTH);
 
         JTabbedPane tabs = new JTabbedPane();
-        tabs.addTab("Dashboard", buildRecordsPanel());
-        tabs.addTab("Add Skill", buildAddSkillPanel());
+        tabs.addTab("Skill Marketplace", buildSkillMarketplacePanel());
+        tabs.addTab(currentUser.canManageAllUsers() ? "All Bookings" : "My Bookings", buildBookingsPanel());
+        tabs.addTab(currentUser.canManageAllUsers() ? "Credit Ledger" : "My Ledger", buildLedgerPanel());
+        if (currentUser.canManageAllUsers()) {
+            tabs.addTab("User Management", buildUserManagementPanel());
+        }
         root.add(tabs, BorderLayout.CENTER);
 
         add(root);
+
+        refreshCategoryOptions(false);
+        loadSkills();
+        loadBookings();
+        loadLedgerForUser(currentUser.getUserId());
+        if (currentUser.canManageAllUsers()) {
+            loadUsers();
+        }
     }
 
     private JPanel buildHeaderBar() {
@@ -83,170 +137,203 @@ public class SkillLedgerFrame extends JFrame {
         return header;
     }
 
-    private JPanel buildRecordsPanel() {
+    private JPanel buildSkillMarketplacePanel() {
         JPanel panel = new JPanel(new BorderLayout(8, 8));
         panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
 
-        JPanel topBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        JPanel filterBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
+        filterBar.add(new JLabel("Search:"));
+        filterBar.add(skillKeywordField);
+        filterBar.add(new JLabel("Category:"));
+        filterBar.add(skillCategoryBox);
+        filterBar.add(new JLabel("Difficulty:"));
+        filterBar.add(skillDifficultyBox);
+        filterBar.add(new JLabel("Tier:"));
+        filterBar.add(skillTierBox);
         if (currentUser.canManageAllUsers()) {
-            JButton btnUsers = new JButton("Active Users");
-            JButton btnSkills = new JButton("Active Skills");
-            JButton btnBookings = new JButton("All Bookings");
-            JButton btnLedger = new JButton("Ledger by User ID:");
+            filterBar.add(skillShowDeletedBox);
+        }
 
-            topBar.add(btnUsers);
-            topBar.add(btnSkills);
-            topBar.add(btnBookings);
-            topBar.add(btnLedger);
-            topBar.add(userIdField);
+        JButton searchBtn = new JButton("Search");
+        JButton resetBtn = new JButton("Reset");
+        filterBar.add(searchBtn);
+        filterBar.add(resetBtn);
 
-            btnUsers.addActionListener(e -> loadUsers());
-            btnSkills.addActionListener(e -> loadSkills());
-            btnBookings.addActionListener(e -> loadAllBookings());
-            btnLedger.addActionListener(e -> loadLedgerByInput());
-
-            loadUsers();
-        } else {
-            JButton btnSkills = new JButton("Active Skills");
-            JButton btnMyBookings = new JButton("My Bookings");
-            JButton btnMyLedger = new JButton("My Ledger");
-
-            topBar.add(btnSkills);
-            topBar.add(btnMyBookings);
-            topBar.add(btnMyLedger);
-
-            btnSkills.addActionListener(e -> loadSkills());
-            btnMyBookings.addActionListener(e -> loadMyBookings());
-            btnMyLedger.addActionListener(e -> loadLedgerForUser(currentUser.getUserId()));
-
+        searchBtn.addActionListener(e -> loadSkills());
+        skillKeywordField.addActionListener(e -> loadSkills());
+        skillShowDeletedBox.addActionListener(e -> loadSkills());
+        resetBtn.addActionListener(e -> {
+            skillKeywordField.setText("");
+            skillCategoryBox.setSelectedIndex(0);
+            skillDifficultyBox.setSelectedIndex(0);
+            skillTierBox.setSelectedIndex(0);
+            skillShowDeletedBox.setSelected(false);
             loadSkills();
+        });
+
+        JPanel actionBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        JButton addBtn = new JButton("+ Add Skill");
+        JButton viewBtn = new JButton("View Details");
+        JButton editBtn = new JButton("Edit Selected");
+        JButton deleteBtn = new JButton("Soft Delete");
+
+        actionBar.add(addBtn);
+        actionBar.add(viewBtn);
+        actionBar.add(editBtn);
+        actionBar.add(deleteBtn);
+
+        addBtn.addActionListener(e -> openSkillDialog(null));
+        viewBtn.addActionListener(e -> viewSelectedSkill());
+        editBtn.addActionListener(e -> editSelectedSkill());
+        deleteBtn.addActionListener(e -> softDeleteSelectedSkill());
+
+        if (currentUser.canManageAllUsers()) {
+            JButton restoreBtn = new JButton("Restore");
+            restoreBtn.addActionListener(e -> restoreSelectedSkill());
+            actionBar.add(restoreBtn);
+        }
+
+        panel.add(filterBar, BorderLayout.NORTH);
+        panel.add(new JScrollPane(skillTable), BorderLayout.CENTER);
+        panel.add(actionBar, BorderLayout.SOUTH);
+        return panel;
+    }
+
+    private JPanel buildBookingsPanel() {
+        JPanel panel = new JPanel(new BorderLayout(8, 8));
+        panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+
+        JPanel filterBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
+        filterBar.add(new JLabel("Search:"));
+        filterBar.add(bookingKeywordField);
+        filterBar.add(new JLabel("Status:"));
+        filterBar.add(bookingStatusBox);
+
+        JButton searchBtn = new JButton("Search");
+        JButton resetBtn = new JButton("Reset");
+        filterBar.add(searchBtn);
+        filterBar.add(resetBtn);
+
+        searchBtn.addActionListener(e -> loadBookings());
+        bookingKeywordField.addActionListener(e -> loadBookings());
+        resetBtn.addActionListener(e -> {
+            bookingKeywordField.setText("");
+            bookingStatusBox.setSelectedIndex(0);
+            loadBookings();
+        });
+
+        panel.add(filterBar, BorderLayout.NORTH);
+        panel.add(new JScrollPane(bookingTable), BorderLayout.CENTER);
+        return panel;
+    }
+
+    private JPanel buildLedgerPanel() {
+        JPanel panel = new JPanel(new BorderLayout(8, 8));
+        panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+
+        JPanel topBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
+        if (currentUser.canManageAllUsers()) {
+            topBar.add(new JLabel("User ID:"));
+            topBar.add(ledgerUserIdField);
+            JButton loadBtn = new JButton("Load Ledger");
+            loadBtn.addActionListener(e -> loadLedgerByInput());
+            ledgerUserIdField.addActionListener(e -> loadLedgerByInput());
+            topBar.add(loadBtn);
+        } else {
+            JButton refreshBtn = new JButton("Refresh");
+            refreshBtn.addActionListener(e -> loadLedgerForUser(currentUser.getUserId()));
+            topBar.add(refreshBtn);
         }
 
         panel.add(topBar, BorderLayout.NORTH);
-        panel.add(new JScrollPane(dataTable), BorderLayout.CENTER);
+        panel.add(new JScrollPane(ledgerTable), BorderLayout.CENTER);
         return panel;
     }
 
-    private JPanel buildAddSkillPanel() {
-        JPanel panel = new JPanel(new GridBagLayout());
-        panel.setBorder(BorderFactory.createEmptyBorder(18, 24, 18, 24));
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(6, 6, 6, 6);
-        gbc.fill = GridBagConstraints.HORIZONTAL;
+    private JPanel buildUserManagementPanel() {
+        JPanel panel = new JPanel(new BorderLayout(8, 8));
+        panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
 
-        JTextField tutorIdField = new JTextField(String.valueOf(currentUser.getUserId()), 20);
-        JTextField titleField = new JTextField(20);
-        JTextField descField = new JTextField(20);
-        JTextField categoryField = new JTextField("Programming & Software", 20);
-        JComboBox<Skill.Difficulty> difficultyBox = new JComboBox<>(Skill.Difficulty.values());
-        JTextField rateField = new JTextField("2.00", 20);
-        JButton saveButton = new JButton("Save Skill to Database");
+        JPanel filterBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
+        filterBar.add(new JLabel("Search:"));
+        filterBar.add(userKeywordField);
+        filterBar.add(userShowDeletedBox);
 
-        int row = 0;
-        if (currentUser.canManageAllUsers()) {
-            gbc.gridx = 0;
-            gbc.gridy = row;
-            panel.add(new JLabel("Tutor User ID:"), gbc);
-            gbc.gridx = 1;
-            panel.add(tutorIdField, gbc);
-            row++;
-        }
+        JButton searchBtn = new JButton("Search");
+        JButton resetBtn = new JButton("Reset");
+        filterBar.add(searchBtn);
+        filterBar.add(resetBtn);
 
-        gbc.gridx = 0;
-        gbc.gridy = row;
-        panel.add(new JLabel("Skill Title:"), gbc);
-        gbc.gridx = 1;
-        panel.add(titleField, gbc);
-        row++;
-
-        gbc.gridx = 0;
-        gbc.gridy = row;
-        panel.add(new JLabel("Description:"), gbc);
-        gbc.gridx = 1;
-        panel.add(descField, gbc);
-        row++;
-
-        gbc.gridx = 0;
-        gbc.gridy = row;
-        panel.add(new JLabel("Category:"), gbc);
-        gbc.gridx = 1;
-        panel.add(categoryField, gbc);
-        row++;
-
-        gbc.gridx = 0;
-        gbc.gridy = row;
-        panel.add(new JLabel("Difficulty:"), gbc);
-        gbc.gridx = 1;
-        panel.add(difficultyBox, gbc);
-        row++;
-
-        gbc.gridx = 0;
-        gbc.gridy = row;
-        panel.add(new JLabel("Base Credit Rate:"), gbc);
-        gbc.gridx = 1;
-        panel.add(rateField, gbc);
-        row++;
-
-        gbc.gridx = 1;
-        gbc.gridy = row;
-        panel.add(saveButton, gbc);
-
-        saveButton.addActionListener(e -> {
-            try {
-                int tutorId = currentUser.canManageAllUsers()
-                        ? Integer.parseInt(tutorIdField.getText().trim())
-                        : currentUser.getUserId();
-                String title = titleField.getText().trim();
-                String desc = descField.getText().trim();
-                String category = categoryField.getText().trim();
-                Skill.Difficulty difficulty = (Skill.Difficulty) difficultyBox.getSelectedItem();
-                BigDecimal rate = new BigDecimal(rateField.getText().trim());
-
-                Skill newSkill = new Skill(tutorId, title, desc, category, difficulty, rate);
-                if (controller.addSkill(newSkill)) {
-                    JOptionPane.showMessageDialog(this, "Skill added to skillledger_db!");
-                    titleField.setText("");
-                    descField.setText("");
-                }
-            } catch (NumberFormatException ex) {
-                showError("Please enter valid numeric values for Tutor ID and Credit Rate.");
-            } catch (IllegalArgumentException ex) {
-                showError(ex.getMessage());
-            } catch (SQLException ex) {
-                showError("Database error: " + ex.getMessage());
-            }
+        searchBtn.addActionListener(e -> loadUsers());
+        userKeywordField.addActionListener(e -> loadUsers());
+        userShowDeletedBox.addActionListener(e -> loadUsers());
+        resetBtn.addActionListener(e -> {
+            userKeywordField.setText("");
+            userShowDeletedBox.setSelected(false);
+            loadUsers();
         });
 
+        JPanel actionBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        JButton deleteBtn = new JButton("Soft Delete User");
+        JButton restoreBtn = new JButton("Restore User");
+        actionBar.add(deleteBtn);
+        actionBar.add(restoreBtn);
+
+        deleteBtn.addActionListener(e -> softDeleteSelectedUser());
+        restoreBtn.addActionListener(e -> restoreSelectedUser());
+
+        panel.add(filterBar, BorderLayout.NORTH);
+        panel.add(new JScrollPane(userTable), BorderLayout.CENTER);
+        panel.add(actionBar, BorderLayout.SOUTH);
         return panel;
     }
 
-    private void loadUsers() {
+    private void refreshCategoryOptions(boolean preserveSelection) {
+        String previous = preserveSelection && skillCategoryBox.getSelectedItem() != null
+                ? skillCategoryBox.getSelectedItem().toString()
+                : ALL_CATEGORIES;
+
+        skillCategoryBox.removeAllItems();
+        skillCategoryBox.addItem(ALL_CATEGORIES);
         try {
-            List<User> users = controller.getActiveUsers();
-            tableModel.setDataVector(new Object[0][0], new Object[]{
-                    "ID", "Full Name", "Matric No", "Role", "Available", "Escrow", "Tier"
-            });
-            for (User u : users) {
-                tableModel.addRow(new Object[]{
-                        u.getUserId(), u.getFullName(), u.getMatricNo(), u.getRole(),
-                        u.getAvailableCredits(), u.getEscrowCredits(), u.getTutorTier()
-                });
+            for (String category : controller.getSkillCategories()) {
+                skillCategoryBox.addItem(category);
             }
         } catch (SQLException ex) {
-            showError("Failed to load users: " + ex.getMessage());
+            showError("Failed to load categories: " + ex.getMessage());
+        }
+        skillCategoryBox.setSelectedItem(previous);
+        if (skillCategoryBox.getSelectedIndex() < 0) {
+            skillCategoryBox.setSelectedIndex(0);
         }
     }
 
     private void loadSkills() {
+        String keyword = skillKeywordField.getText();
+        String category = skillCategoryBox.getSelectedItem() == null
+                ? null
+                : skillCategoryBox.getSelectedItem().toString();
+        String diffText = String.valueOf(skillDifficultyBox.getSelectedItem());
+        Skill.Difficulty difficulty = ALL_OPTION.equals(diffText) ? null : Skill.Difficulty.valueOf(diffText);
+
+        String tierText = String.valueOf(skillTierBox.getSelectedItem());
+        User.TutorTier tier = ALL_OPTION.equals(tierText) ? null : User.TutorTier.valueOf(tierText);
+
+        boolean includeDeleted = currentUser.canManageAllUsers() && skillShowDeletedBox.isSelected();
+
         try {
-            List<Skill> skills = controller.getActiveSkills();
-            tableModel.setDataVector(new Object[0][0], new Object[]{
-                    "ID", "Tutor ID", "Title", "Category", "Difficulty", "Rate/Hr"
-            });
-            for (Skill s : skills) {
-                tableModel.addRow(new Object[]{
-                        s.getSkillId(), s.getTutorId(), s.getTitle(),
-                        s.getCategory(), s.getDifficulty(), s.getBaseCreditRate()
+            displayedSkills = controller.searchSkills(keyword, category, difficulty, tier, includeDeleted, currentUser);
+            skillTableModel.setRowCount(0);
+            for (Skill s : displayedSkills) {
+                skillTableModel.addRow(new Object[]{
+                        s.getSkillId(),
+                        s.getTitle(),
+                        s.getCategory(),
+                        s.getDifficulty(),
+                        s.getBaseCreditRate(),
+                        s.getTutorName() != null ? s.getTutorName() : ("ID " + s.getTutorId()),
+                        s.getTutorTier(),
+                        s.isDeleted() ? "Deleted" : "Active"
                 });
             }
         } catch (SQLException ex) {
@@ -254,38 +341,165 @@ public class SkillLedgerFrame extends JFrame {
         }
     }
 
-    private void loadAllBookings() {
+    private Skill getSelectedSkill() {
+        int row = skillTable.getSelectedRow();
+        if (row < 0 || row >= displayedSkills.size()) {
+            JOptionPane.showMessageDialog(this, "Please select a skill listing first.", "No Selection",
+                    JOptionPane.INFORMATION_MESSAGE);
+            return null;
+        }
+        return displayedSkills.get(row);
+    }
+
+    private void openSkillDialog(Skill existingSkill) {
+        List<String> categories = new ArrayList<>();
         try {
-            populateBookingsTable(controller.getAllBookings());
+            categories = controller.getSkillCategories();
+        } catch (SQLException ignored) {
+            // Dialog includes default categories if DB lookup fails.
+        }
+        EditSkillDialog dialog = new EditSkillDialog(this, controller, currentUser, existingSkill, categories);
+        dialog.setVisible(true);
+        if (dialog.isSaved()) {
+            refreshCategoryOptions(true);
+            loadSkills();
+        }
+    }
+
+    private void viewSelectedSkill() {
+        Skill skill = getSelectedSkill();
+        if (skill == null) {
+            return;
+        }
+        String details = String.format(
+                "Skill ID: %d\nTitle: %s\nCategory: %s\nDifficulty: %s\nBase Rate: %s credits/hr\n" +
+                        "Tutor: %s (%s)\nStatus: %s\nCreated: %s\n\nDescription:\n%s",
+                skill.getSkillId(),
+                skill.getTitle(),
+                skill.getCategory(),
+                skill.getDifficulty(),
+                skill.getBaseCreditRate(),
+                skill.getTutorName() != null ? skill.getTutorName() : ("ID " + skill.getTutorId()),
+                skill.getTutorTier(),
+                skill.isDeleted() ? "Deleted" : "Active",
+                formatDateTime(skill.getCreatedAt()),
+                (skill.getDescription() == null || skill.getDescription().isEmpty())
+                        ? "(No description provided)"
+                        : skill.getDescription()
+        );
+        JTextArea textArea = new JTextArea(details, 12, 42);
+        textArea.setEditable(false);
+        textArea.setLineWrap(true);
+        textArea.setWrapStyleWord(true);
+        JOptionPane.showMessageDialog(this, new JScrollPane(textArea), "Skill Details",
+                JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    private void editSelectedSkill() {
+        Skill skill = getSelectedSkill();
+        if (skill == null) {
+            return;
+        }
+        if (skill.isDeleted()) {
+            showError("Deleted listings cannot be edited. Restore the listing first.");
+            return;
+        }
+        if (!currentUser.canManageAllUsers() && skill.getTutorId() != currentUser.getUserId()) {
+            showError("You can only edit your own skill listings.");
+            return;
+        }
+        openSkillDialog(skill);
+    }
+
+    private void softDeleteSelectedSkill() {
+        Skill skill = getSelectedSkill();
+        if (skill == null) {
+            return;
+        }
+        if (skill.isDeleted()) {
+            JOptionPane.showMessageDialog(this, "This skill listing is already deleted.", "Info",
+                    JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        if (!currentUser.canManageAllUsers() && skill.getTutorId() != currentUser.getUserId()) {
+            showError("You can only delete your own skill listings.");
+            return;
+        }
+        int confirm = JOptionPane.showConfirmDialog(
+                this,
+                "Soft-delete skill \"" + skill.getTitle() + "\"?\nIt will be hidden from the active marketplace.",
+                "Confirm Soft Delete",
+                JOptionPane.YES_NO_OPTION,
+                JOptionPane.WARNING_MESSAGE
+        );
+        if (confirm != JOptionPane.YES_OPTION) {
+            return;
+        }
+        try {
+            if (controller.softDeleteSkill(skill.getSkillId(), currentUser)) {
+                JOptionPane.showMessageDialog(this, "Skill soft-deleted successfully.");
+                refreshCategoryOptions(true);
+                loadSkills();
+            }
+        } catch (IllegalArgumentException | SecurityException ex) {
+            showError(ex.getMessage());
+        } catch (SQLException ex) {
+            showError("Failed to soft-delete skill: " + ex.getMessage());
+        }
+    }
+
+    private void restoreSelectedSkill() {
+        Skill skill = getSelectedSkill();
+        if (skill == null) {
+            return;
+        }
+        if (!skill.isDeleted()) {
+            JOptionPane.showMessageDialog(this, "This skill listing is already active.", "Info",
+                    JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        try {
+            if (controller.restoreSkill(skill.getSkillId(), currentUser)) {
+                JOptionPane.showMessageDialog(this, "Skill listing restored successfully.");
+                refreshCategoryOptions(true);
+                loadSkills();
+            }
+        } catch (SecurityException ex) {
+            showError(ex.getMessage());
+        } catch (SQLException ex) {
+            showError("Failed to restore skill: " + ex.getMessage());
+        }
+    }
+
+    private void loadBookings() {
+        String keyword = bookingKeywordField.getText();
+        String statusText = String.valueOf(bookingStatusBox.getSelectedItem());
+        Booking.Status status = ALL_OPTION.equals(statusText) ? null : Booking.Status.valueOf(statusText);
+
+        try {
+            List<Booking> bookings = controller.searchBookings(currentUser, keyword, status);
+            bookingTableModel.setRowCount(0);
+            for (Booking b : bookings) {
+                bookingTableModel.addRow(new Object[]{
+                        b.getBookingId(),
+                        b.getSkillTitle() != null ? b.getSkillTitle() : ("Skill " + b.getSkillId()),
+                        b.getLearnerName() != null ? b.getLearnerName() : ("ID " + b.getLearnerId()),
+                        b.getTutorName() != null ? b.getTutorName() : ("ID " + b.getTutorId()),
+                        formatDateTime(b.getSessionDatetime()),
+                        b.getDurationHours(),
+                        b.getCalculatedCredits(),
+                        b.getStatus(),
+                        b.isQrVerified() ? "Yes" : "No"
+                });
+            }
         } catch (SQLException ex) {
             showError("Failed to load bookings: " + ex.getMessage());
         }
     }
 
-    private void loadMyBookings() {
-        try {
-            populateBookingsTable(controller.getBookingsByUser(currentUser.getUserId()));
-        } catch (SQLException ex) {
-            showError("Failed to load your bookings: " + ex.getMessage());
-        }
-    }
-
-    private void populateBookingsTable(List<Booking> bookings) {
-        tableModel.setDataVector(new Object[0][0], new Object[]{
-                "ID", "Skill ID", "Learner ID", "Tutor ID", "Session", "Hours", "Credits", "Status", "QR Verified"
-        });
-        for (Booking b : bookings) {
-            tableModel.addRow(new Object[]{
-                    b.getBookingId(), b.getSkillId(), b.getLearnerId(), b.getTutorId(),
-                    b.getSessionDatetime(), b.getDurationHours(), b.getCalculatedCredits(),
-                    b.getStatus(), b.isQrVerified()
-            });
-        }
-    }
-
     private void loadLedgerByInput() {
         try {
-            int userId = Integer.parseInt(userIdField.getText().trim());
+            int userId = Integer.parseInt(ledgerUserIdField.getText().trim());
             loadLedgerForUser(userId);
         } catch (NumberFormatException ex) {
             showError("Please enter a valid numeric User ID.");
@@ -295,19 +509,132 @@ public class SkillLedgerFrame extends JFrame {
     private void loadLedgerForUser(int userId) {
         try {
             List<CreditTransaction> txs = controller.getTransactionsByUser(userId);
-            tableModel.setDataVector(new Object[0][0], new Object[]{
-                    "TX ID", "User ID", "Booking ID", "Type", "Amount", "Remarks"
-            });
+            ledgerTableModel.setRowCount(0);
             for (CreditTransaction tx : txs) {
-                tableModel.addRow(new Object[]{
-                        tx.getTransactionId(), tx.getUserId(),
-                        (tx.getBookingId() == null ? "N/A" : tx.getBookingId()),
-                        tx.getTransactionType(), tx.getAmount(), tx.getRemarks()
+                ledgerTableModel.addRow(new Object[]{
+                        tx.getTransactionId(),
+                        tx.getUserId(),
+                        tx.getBookingId() == null ? "N/A" : tx.getBookingId(),
+                        tx.getTransactionType(),
+                        tx.getAmount(),
+                        tx.getRemarks(),
+                        formatDateTime(tx.getCreatedAt())
                 });
             }
         } catch (SQLException ex) {
             showError("Failed to load ledger: " + ex.getMessage());
         }
+    }
+
+    private void loadUsers() {
+        try {
+            displayedUsers = controller.searchUsers(
+                    userKeywordField.getText(),
+                    userShowDeletedBox.isSelected(),
+                    currentUser
+            );
+            userTableModel.setRowCount(0);
+            for (User u : displayedUsers) {
+                userTableModel.addRow(new Object[]{
+                        u.getUserId(),
+                        u.getFullName(),
+                        u.getMatricNo(),
+                        u.getEmail(),
+                        u.getRole(),
+                        u.getAvailableCredits(),
+                        u.getEscrowCredits(),
+                        u.getTutorTier(),
+                        u.isDeleted() ? "Deleted" : "Active"
+                });
+            }
+        } catch (SecurityException ex) {
+            showError(ex.getMessage());
+        } catch (SQLException ex) {
+            showError("Failed to load users: " + ex.getMessage());
+        }
+    }
+
+    private User getSelectedUser() {
+        int row = userTable.getSelectedRow();
+        if (row < 0 || row >= displayedUsers.size()) {
+            JOptionPane.showMessageDialog(this, "Please select a user first.", "No Selection",
+                    JOptionPane.INFORMATION_MESSAGE);
+            return null;
+        }
+        return displayedUsers.get(row);
+    }
+
+    private void softDeleteSelectedUser() {
+        User target = getSelectedUser();
+        if (target == null) {
+            return;
+        }
+        if (target.isDeleted()) {
+            JOptionPane.showMessageDialog(this, "This user account is already deleted.", "Info",
+                    JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        int confirm = JOptionPane.showConfirmDialog(
+                this,
+                "Soft-delete user \"" + target.getFullName() + "\" (" + target.getMatricNo() + ")?",
+                "Confirm Soft Delete",
+                JOptionPane.YES_NO_OPTION,
+                JOptionPane.WARNING_MESSAGE
+        );
+        if (confirm != JOptionPane.YES_OPTION) {
+            return;
+        }
+        try {
+            if (controller.softDeleteUser(target.getUserId(), currentUser)) {
+                JOptionPane.showMessageDialog(this, "User account soft-deleted.");
+                loadUsers();
+            }
+        } catch (IllegalArgumentException | SecurityException ex) {
+            showError(ex.getMessage());
+        } catch (SQLException ex) {
+            showError("Failed to soft-delete user: " + ex.getMessage());
+        }
+    }
+
+    private void restoreSelectedUser() {
+        User target = getSelectedUser();
+        if (target == null) {
+            return;
+        }
+        if (!target.isDeleted()) {
+            JOptionPane.showMessageDialog(this, "This user account is already active.", "Info",
+                    JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        try {
+            if (controller.restoreUser(target.getUserId(), currentUser)) {
+                JOptionPane.showMessageDialog(this, "User account restored.");
+                loadUsers();
+            }
+        } catch (SecurityException ex) {
+            showError(ex.getMessage());
+        } catch (SQLException ex) {
+            showError("Failed to restore user: " + ex.getMessage());
+        }
+    }
+
+    private static DefaultTableModel createReadOnlyTableModel(Object... columns) {
+        return new DefaultTableModel(columns, 0) {
+            @Override
+            public boolean isCellEditable(int row, int column) {
+                return false;
+            }
+        };
+    }
+
+    private static void configureTable(JTable table) {
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        table.setRowHeight(24);
+        table.getTableHeader().setReorderingAllowed(false);
+    }
+
+    private static String formatDateTime(LocalDateTime dt) {
+        return dt == null ? "N/A" : dt.format(DATE_TIME_FORMAT);
     }
 
     private void showError(String message) {

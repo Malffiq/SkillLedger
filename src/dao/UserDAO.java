@@ -25,20 +25,65 @@ public class UserDAO {
     private static final BigDecimal STARTER_BONUS = new BigDecimal("10.00");
 
     public List<User> findActiveUsers() throws SQLException {
+        return searchUsers(null, false);
+    }
+
+    public List<User> searchUsers(String keyword, boolean includeDeleted) throws SQLException {
         List<User> users = new ArrayList<>();
-        String sql = "SELECT user_id, full_name, matric_no, email, role, available_credits, " +
+        StringBuilder sql = new StringBuilder(
+                "SELECT user_id, full_name, matric_no, email, role, available_credits, " +
                 "escrow_credits, reputation_score, tutor_tier, is_deleted, created_at " +
-                "FROM users WHERE is_deleted = 0 ORDER BY user_id";
+                "FROM users WHERE 1=1"
+        );
+        List<Object> params = new ArrayList<>();
+
+        if (!includeDeleted) {
+            sql.append(" AND is_deleted = 0");
+        }
+        if (keyword != null && !keyword.trim().isEmpty()) {
+            String pattern = "%" + keyword.trim().toLowerCase() + "%";
+            sql.append(" AND (LOWER(full_name) LIKE ? OR LOWER(matric_no) LIKE ? OR LOWER(email) LIKE ?)");
+            params.add(pattern);
+            params.add(pattern);
+            params.add(pattern);
+        }
+        sql.append(" ORDER BY is_deleted ASC, user_id ASC");
 
         try (Connection conn = DBConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql);
-             ResultSet rs = ps.executeQuery()) {
+             PreparedStatement ps = conn.prepareStatement(sql.toString())) {
 
-            while (rs.next()) {
-                users.add(mapRow(rs, false));
+            for (int i = 0; i < params.size(); i++) {
+                ps.setObject(i + 1, params.get(i));
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    users.add(mapRow(rs, false));
+                }
             }
         }
         return users;
+    }
+
+    public boolean softDeleteUser(int userId) throws SQLException {
+        String sql = "UPDATE users SET is_deleted = 1 WHERE user_id = ?";
+
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+
+            ps.setInt(1, userId);
+            return ps.executeUpdate() > 0;
+        }
+    }
+
+    public boolean restoreUser(int userId) throws SQLException {
+        String sql = "UPDATE users SET is_deleted = 0 WHERE user_id = ?";
+
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+
+            ps.setInt(1, userId);
+            return ps.executeUpdate() > 0;
+        }
     }
 
     public User findByEmailOrMatric(String identifier) throws SQLException {
