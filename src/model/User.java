@@ -141,6 +141,14 @@ public class User {
         this.createdAt = createdAt;
     }
 
+    public String getDashboardTitle() {
+        return "SkillLedger";
+    }
+
+    public boolean canManageAllUsers() {
+        return false;
+    }
+
     @Override
     public String toString() {
         return "User{" +
