@@ -134,12 +134,13 @@ CREATE TABLE `users` (
 -- Dumping data for table `users`
 --
 
+-- Demo password for all seeded accounts: password123 (stored as SHA-256 hex digest)
 INSERT INTO `users` (`user_id`, `full_name`, `matric_no`, `email`, `password_hash`, `role`, `available_credits`, `escrow_credits`, `reputation_score`, `tutor_tier`, `is_deleted`, `created_at`) VALUES
-(1, 'Muhammad Jamal Affiq Bin Athekur Rahman', 'B032610855', 'b032610855@student.utem.edu.my', 'temp_hash_affiq_123', 'STUDENT', 10.00, 0.00, 5.00, 'BRONZE', 0, '2026-12-03 09:57:18'),
-(2, 'Eugene Raj A/L Alvin Peter', 'B032610854', 'b032610854@student.utem.edu.my', 'temp_hash_eugene_123', 'STUDENT', 10.00, 0.00, 5.00, 'BRONZE', 0, '2026-12-03 09:59:01'),
-(3, 'Aina Sofea Binti Roslan', 'B032610890', 'b032610890@student.utem.edu.my', 'temp_hash_sofea_123', 'STUDENT', 10.00, 0.00, 5.00, 'BRONZE', 0, '2026-12-03 10:00:03'),
-(4, 'Daniel Lim Wei Jie', 'B032610912', 'b032610912@student.utem.edu.my', 'temp_hash_lim_123', 'STUDENT', 10.00, 0.00, 5.00, 'BRONZE', 0, '2026-12-03 10:01:15'),
-(5, 'Dr. Noraniza Binti Md Jani', 'ADMIN001', 'noraniza@utem.edu.my', 'temp_hash_noraniza_123', 'ADMIN', 10.00, 0.00, 5.00, 'BRONZE', 0, '2026-12-03 10:10:01');
+(1, 'Muhammad Jamal Affiq Bin Athekur Rahman', 'B032610855', 'b032610855@student.utem.edu.my', 'ef92b778bafe771e89245b89ecbc08a44a4e166c06659911881f383d4473e94f', 'STUDENT', 3.75, 3.75, 5.00, 'BRONZE', 0, '2026-12-03 09:57:18'),
+(2, 'Eugene Raj A/L Alvin Peter', 'B032610854', 'b032610854@student.utem.edu.my', 'ef92b778bafe771e89245b89ecbc08a44a4e166c06659911881f383d4473e94f', 'STUDENT', 8.00, 2.00, 5.00, 'BRONZE', 0, '2026-12-03 09:59:01'),
+(3, 'Aina Sofea Binti Roslan', 'B032610890', 'b032610890@student.utem.edu.my', 'ef92b778bafe771e89245b89ecbc08a44a4e166c06659911881f383d4473e94f', 'STUDENT', 12.50, 0.00, 5.00, 'BRONZE', 0, '2026-12-03 10:00:03'),
+(4, 'Daniel Lim Wei Jie', 'B032610912', 'b032610912@student.utem.edu.my', 'ef92b778bafe771e89245b89ecbc08a44a4e166c06659911881f383d4473e94f', 'STUDENT', 10.00, 0.00, 5.00, 'BRONZE', 0, '2026-12-03 10:01:15'),
+(5, 'Dr. Noraniza Binti Md Jani', 'ADMIN001', 'noraniza@utem.edu.my', 'ef92b778bafe771e89245b89ecbc08a44a4e166c06659911881f383d4473e94f', 'ADMIN', 15.00, 0.00, 5.00, 'BRONZE', 0, '2026-12-03 10:10:01');
 
 --
 -- Indexes for dumped tables
