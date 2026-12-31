@@ -7,6 +7,7 @@ import dao.UserDAO;
 import model.Booking;
 import model.CreditTransaction;
 import model.Skill;
+import model.SwapMatch;
 import model.User;
 
 import java.math.BigDecimal;
@@ -14,6 +15,7 @@ import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -32,6 +34,7 @@ public class SkillLedgerController {
     private final BookingDAO bookingDAO;
     private final TransactionDAO transactionDAO;
     private final CreditPricingStrategy pricingStrategy;
+    private final MatchmakingEngine matchmakingEngine;
 
     public SkillLedgerController() {
         this.userDAO = new UserDAO();
@@ -39,6 +42,7 @@ public class SkillLedgerController {
         this.bookingDAO = new BookingDAO();
         this.transactionDAO = new TransactionDAO();
         this.pricingStrategy = new WeightedCreditCalculator();
+        this.matchmakingEngine = new MatchmakingEngine();
     }
 
     public CreditPricingStrategy getPricingStrategy() {
@@ -269,6 +273,30 @@ public class SkillLedgerController {
 
     public List<CreditTransaction> getTransactionsByUser(int userId) throws SQLException {
         return transactionDAO.findByUserId(userId);
+    }
+
+    public List<CreditTransaction> getAllTransactions(User requester) throws SQLException {
+        requireAdmin(requester, "Only administrators can view platform-wide credit transactions.");
+        return transactionDAO.findAllTransactions();
+    }
+
+    public List<SwapMatch> getRecommendedMatches(User currentUser) throws SQLException {
+        if (currentUser == null) {
+            throw new IllegalArgumentException("User is required for matchmaking.");
+        }
+        List<Skill> activeSkills = skillDAO.findActiveSkills();
+        List<Booking> userBookings = bookingDAO.findBookingsByUser(currentUser.getUserId());
+        return matchmakingEngine.findMatches(currentUser, activeSkills, userBookings);
+    }
+
+    public List<Skill> getSkillsByTutor(int tutorId) throws SQLException {
+        List<Skill> tutorSkills = new ArrayList<>();
+        for (Skill s : skillDAO.findActiveSkills()) {
+            if (s.getTutorId() == tutorId) {
+                tutorSkills.add(s);
+            }
+        }
+        return tutorSkills;
     }
 
     private void validateSkill(Skill skill) {
