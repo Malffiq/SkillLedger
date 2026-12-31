@@ -23,6 +23,9 @@ public class Booking {
     private String qrToken;
     private boolean qrVerified;
     private LocalDateTime createdAt;
+    private String skillTitle;
+    private String learnerName;
+    private String tutorName;
 
     public Booking() {
     }
@@ -125,6 +128,30 @@ public class Booking {
 
     public void setCreatedAt(LocalDateTime createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public String getSkillTitle() {
+        return skillTitle;
+    }
+
+    public void setSkillTitle(String skillTitle) {
+        this.skillTitle = skillTitle;
+    }
+
+    public String getLearnerName() {
+        return learnerName;
+    }
+
+    public void setLearnerName(String learnerName) {
+        this.learnerName = learnerName;
+    }
+
+    public String getTutorName() {
+        return tutorName;
+    }
+
+    public void setTutorName(String tutorName) {
+        this.tutorName = tutorName;
     }
 
     @Override

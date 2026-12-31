@@ -20,6 +20,8 @@ public class Skill {
     private BigDecimal baseCreditRate;
     private boolean deleted;
     private LocalDateTime createdAt;
+    private String tutorName;
+    private User.TutorTier tutorTier;
 
     public Skill() {
     }
@@ -104,6 +106,22 @@ public class Skill {
 
     public void setCreatedAt(LocalDateTime createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public String getTutorName() {
+        return tutorName;
+    }
+
+    public void setTutorName(String tutorName) {
+        this.tutorName = tutorName;
+    }
+
+    public User.TutorTier getTutorTier() {
+        return tutorTier;
+    }
+
+    public void setTutorTier(User.TutorTier tutorTier) {
+        this.tutorTier = tutorTier;
     }
 
     @Override
