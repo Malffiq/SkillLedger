@@ -11,24 +11,42 @@ import model.User;
 
 import java.math.BigDecimal;
 import java.sql.SQLException;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.UUID;
 
 /**
- * Coordinates SkillLedger business operations, validation, and role-based authorization
- * by delegating persistence to DAO classes.
+ * Coordinates SkillLedger business operations, weighted credit calculation,
+ * atomic escrow booking lifecycle, validation, and role-based authorization.
  */
 public class SkillLedgerController {
+
+    private static final BigDecimal MAX_DURATION_HOURS = new BigDecimal("8.00");
+    private static final BigDecimal MIN_RATING = new BigDecimal("1.00");
+    private static final BigDecimal MAX_RATING = new BigDecimal("5.00");
 
     private final UserDAO userDAO;
     private final SkillDAO skillDAO;
     private final BookingDAO bookingDAO;
     private final TransactionDAO transactionDAO;
+    private final CreditPricingStrategy pricingStrategy;
 
     public SkillLedgerController() {
         this.userDAO = new UserDAO();
         this.skillDAO = new SkillDAO();
         this.bookingDAO = new BookingDAO();
         this.transactionDAO = new TransactionDAO();
+        this.pricingStrategy = new WeightedCreditCalculator();
+    }
+
+    public CreditPricingStrategy getPricingStrategy() {
+        return pricingStrategy;
+    }
+
+    public User refreshUser(int userId) throws SQLException {
+        return userDAO.findById(userId);
     }
 
     public List<User> getActiveUsers() throws SQLException {
@@ -105,6 +123,133 @@ public class SkillLedgerController {
     public boolean restoreSkill(int skillId, User requester) throws SQLException {
         requireAdmin(requester, "Only administrators can restore deleted skill listings.");
         return skillDAO.restoreSkill(skillId);
+    }
+
+    public BigDecimal calculateSessionCredits(Skill skill, BigDecimal durationHours) {
+        User.TutorTier tier = (skill != null && skill.getTutorTier() != null)
+                ? skill.getTutorTier()
+                : User.TutorTier.BRONZE;
+        return pricingStrategy.calculateSessionCredits(skill, tier, durationHours);
+    }
+
+    public String explainSessionCredits(Skill skill, BigDecimal durationHours) {
+        User.TutorTier tier = (skill != null && skill.getTutorTier() != null)
+                ? skill.getTutorTier()
+                : User.TutorTier.BRONZE;
+        return pricingStrategy.explainCalculation(skill, tier, durationHours);
+    }
+
+    public Booking createBooking(int skillId, User learner, LocalDateTime sessionDatetime, BigDecimal durationHours)
+            throws SQLException {
+        if (learner == null) {
+            throw new IllegalArgumentException("Learner account is required.");
+        }
+        if (sessionDatetime == null || !sessionDatetime.isAfter(LocalDateTime.now().minusMinutes(5))) {
+            throw new IllegalArgumentException("Session date/time must be in the future.");
+        }
+        if (durationHours == null
+                || durationHours.compareTo(BigDecimal.ZERO) <= 0
+                || durationHours.compareTo(MAX_DURATION_HOURS) > 0) {
+            throw new IllegalArgumentException("Duration must be between 0.01 and 8.00 hours.");
+        }
+
+        Skill skill = skillDAO.findById(skillId);
+        if (skill == null || skill.isDeleted()) {
+            throw new IllegalArgumentException("Selected skill listing is unavailable or deleted.");
+        }
+        if (skill.getTutorId() == learner.getUserId()) {
+            throw new IllegalArgumentException("You cannot book your own skill listing.");
+        }
+
+        BigDecimal calculatedCredits = pricingStrategy.calculateSessionCredits(
+                skill,
+                skill.getTutorTier() != null ? skill.getTutorTier() : User.TutorTier.BRONZE,
+                durationHours
+        );
+
+        Booking booking = new Booking(
+                skill.getSkillId(),
+                learner.getUserId(),
+                skill.getTutorId(),
+                sessionDatetime,
+                durationHours,
+                calculatedCredits
+        );
+        return bookingDAO.createBookingWithEscrowHold(booking, skill.getTitle());
+    }
+
+    public String confirmBooking(int bookingId, User requester) throws SQLException {
+        if (requester == null) {
+            throw new SecurityException("Authentication is required to confirm a booking.");
+        }
+        Booking booking = bookingDAO.findById(bookingId);
+        if (booking == null) {
+            throw new IllegalArgumentException("Booking not found.");
+        }
+        if (booking.getStatus() != Booking.Status.PENDING) {
+            throw new IllegalStateException("Only PENDING bookings can be confirmed.");
+        }
+        if (!requester.canManageAllUsers() && booking.getTutorId() != requester.getUserId()) {
+            throw new SecurityException("Only the assigned tutor or an admin can confirm this booking.");
+        }
+
+        String qrToken = "QR-SL-"
+                + LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+                + "-" + bookingId
+                + "-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+
+        if (!bookingDAO.confirmBooking(bookingId, qrToken)) {
+            throw new IllegalStateException("Booking could not be confirmed (status may have changed).");
+        }
+        return qrToken;
+    }
+
+    public boolean completeBooking(int bookingId, String qrToken, BigDecimal tutorRating, User requester)
+            throws SQLException {
+        if (requester == null) {
+            throw new SecurityException("Authentication is required to complete a booking.");
+        }
+        Booking booking = bookingDAO.findById(bookingId);
+        if (booking == null) {
+            throw new IllegalArgumentException("Booking not found.");
+        }
+        if (booking.getStatus() != Booking.Status.CONFIRMED) {
+            throw new IllegalStateException("Only CONFIRMED bookings can be verified and completed.");
+        }
+        boolean isParticipant = booking.getLearnerId() == requester.getUserId()
+                || booking.getTutorId() == requester.getUserId();
+        if (!requester.canManageAllUsers() && !isParticipant) {
+            throw new SecurityException("Only a session participant or an admin can complete this booking.");
+        }
+        if (qrToken == null || qrToken.trim().isEmpty()) {
+            throw new IllegalArgumentException("QR verification token is required.");
+        }
+        if (tutorRating != null
+                && (tutorRating.compareTo(MIN_RATING) < 0 || tutorRating.compareTo(MAX_RATING) > 0)) {
+            throw new IllegalArgumentException("Tutor rating must be between 1.00 and 5.00.");
+        }
+
+        return bookingDAO.completeBookingAndReleaseEscrow(bookingId, qrToken.trim(), tutorRating);
+    }
+
+    public boolean cancelBooking(int bookingId, User requester) throws SQLException {
+        if (requester == null) {
+            throw new SecurityException("Authentication is required to cancel a booking.");
+        }
+        Booking booking = bookingDAO.findById(bookingId);
+        if (booking == null) {
+            throw new IllegalArgumentException("Booking not found.");
+        }
+        if (booking.getStatus() != Booking.Status.PENDING && booking.getStatus() != Booking.Status.CONFIRMED) {
+            throw new IllegalStateException("Only PENDING or CONFIRMED bookings can be cancelled.");
+        }
+        boolean isParticipant = booking.getLearnerId() == requester.getUserId()
+                || booking.getTutorId() == requester.getUserId();
+        if (!requester.canManageAllUsers() && !isParticipant) {
+            throw new SecurityException("Only a session participant or an admin can cancel this booking.");
+        }
+
+        return bookingDAO.cancelBookingAndRefundEscrow(bookingId);
     }
 
     public List<Booking> getAllBookings() throws SQLException {

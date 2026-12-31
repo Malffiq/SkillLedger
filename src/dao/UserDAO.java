@@ -86,6 +86,24 @@ public class UserDAO {
         }
     }
 
+    public User findById(int userId) throws SQLException {
+        String sql = "SELECT user_id, full_name, matric_no, email, role, available_credits, " +
+                "escrow_credits, reputation_score, tutor_tier, is_deleted, created_at " +
+                "FROM users WHERE user_id = ? LIMIT 1";
+
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+
+            ps.setInt(1, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return mapRow(rs, false);
+                }
+            }
+        }
+        return null;
+    }
+
     public User findByEmailOrMatric(String identifier) throws SQLException {
         String sql = "SELECT user_id, full_name, matric_no, email, password_hash, role, available_credits, " +
                 "escrow_credits, reputation_score, tutor_tier, is_deleted, created_at " +

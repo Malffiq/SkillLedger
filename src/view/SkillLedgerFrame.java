@@ -9,6 +9,7 @@ import model.User;
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
+import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -16,8 +17,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Role-based tabbed main window for SkillLedger supporting Search/Filter, Add, Edit,
- * Soft Delete, and Admin Restore workflows.
+ * Role-based tabbed main window for SkillLedger supporting Search/Filter, Skill CRUD,
+ * Weighted Credit Booking, Atomic Escrow Lifecycle, and Admin Restore workflows.
  */
 public class SkillLedgerFrame extends JFrame {
 
@@ -25,8 +26,9 @@ public class SkillLedgerFrame extends JFrame {
     private static final String ALL_CATEGORIES = "All Categories";
     private static final String ALL_OPTION = "All";
 
-    private final User currentUser;
+    private User currentUser;
     private final SkillLedgerController controller = new SkillLedgerController();
+    private final JLabel userInfoLabel = new JLabel();
 
     // Skill Marketplace state
     private final DefaultTableModel skillTableModel = createReadOnlyTableModel(
@@ -53,6 +55,7 @@ public class SkillLedgerFrame extends JFrame {
     private final JComboBox<String> bookingStatusBox = new JComboBox<>(
             new String[]{ALL_OPTION, "PENDING", "CONFIRMED", "COMPLETED", "CANCELLED"}
     );
+    private List<Booking> displayedBookings = new ArrayList<>();
 
     // Ledger state
     private final DefaultTableModel ledgerTableModel = createReadOnlyTableModel(
@@ -75,7 +78,7 @@ public class SkillLedgerFrame extends JFrame {
         this.ledgerUserIdField = new JTextField(String.valueOf(currentUser.getUserId()), 6);
 
         setTitle(currentUser.getDashboardTitle());
-        setSize(1080, 620);
+        setSize(1120, 640);
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setLocationRelativeTo(null);
 
@@ -98,6 +101,7 @@ public class SkillLedgerFrame extends JFrame {
 
         add(root);
 
+        updateHeaderText();
         refreshCategoryOptions(false);
         loadSkills();
         loadBookings();
@@ -114,16 +118,6 @@ public class SkillLedgerFrame extends JFrame {
                 BorderFactory.createEmptyBorder(10, 14, 10, 14)
         ));
 
-        String infoText = String.format(
-                "%s (%s)  |  Role: %s  |  Tier: %s  |  Available: %s  |  Escrow: %s",
-                currentUser.getFullName(),
-                currentUser.getMatricNo(),
-                currentUser.getRole(),
-                currentUser.getTutorTier(),
-                currentUser.getAvailableCredits(),
-                currentUser.getEscrowCredits()
-        );
-        JLabel userInfoLabel = new JLabel(infoText);
         userInfoLabel.setFont(userInfoLabel.getFont().deriveFont(Font.BOLD, 12.5f));
 
         JButton logoutButton = new JButton("Logout");
@@ -135,6 +129,31 @@ public class SkillLedgerFrame extends JFrame {
         header.add(userInfoLabel, BorderLayout.WEST);
         header.add(logoutButton, BorderLayout.EAST);
         return header;
+    }
+
+    private void updateHeaderText() {
+        userInfoLabel.setText(String.format(
+                "%s (%s)  |  Role: %s  |  Tier: %s  |  Rep: %s  |  Available: %s  |  Escrow: %s",
+                currentUser.getFullName(),
+                currentUser.getMatricNo(),
+                currentUser.getRole(),
+                currentUser.getTutorTier(),
+                currentUser.getReputationScore(),
+                currentUser.getAvailableCredits(),
+                currentUser.getEscrowCredits()
+        ));
+    }
+
+    private void refreshCurrentUserHeader() {
+        try {
+            User refreshed = controller.refreshUser(currentUser.getUserId());
+            if (refreshed != null) {
+                currentUser = refreshed;
+                updateHeaderText();
+            }
+        } catch (SQLException ex) {
+            showError("Failed to refresh account balance: " + ex.getMessage());
+        }
     }
 
     private JPanel buildSkillMarketplacePanel() {
@@ -173,16 +192,19 @@ public class SkillLedgerFrame extends JFrame {
 
         JPanel actionBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
         JButton addBtn = new JButton("+ Add Skill");
+        JButton bookBtn = new JButton("Book Session");
         JButton viewBtn = new JButton("View Details");
         JButton editBtn = new JButton("Edit Selected");
         JButton deleteBtn = new JButton("Soft Delete");
 
         actionBar.add(addBtn);
+        actionBar.add(bookBtn);
         actionBar.add(viewBtn);
         actionBar.add(editBtn);
         actionBar.add(deleteBtn);
 
         addBtn.addActionListener(e -> openSkillDialog(null));
+        bookBtn.addActionListener(e -> bookSelectedSkill());
         viewBtn.addActionListener(e -> viewSelectedSkill());
         editBtn.addActionListener(e -> editSelectedSkill());
         deleteBtn.addActionListener(e -> softDeleteSelectedSkill());
@@ -222,8 +244,25 @@ public class SkillLedgerFrame extends JFrame {
             loadBookings();
         });
 
+        JPanel actionBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        JButton confirmBtn = new JButton("Confirm Booking");
+        JButton showQrBtn = new JButton("Show QR Token");
+        JButton completeBtn = new JButton("Verify QR & Complete");
+        JButton cancelBtn = new JButton("Cancel & Refund");
+
+        actionBar.add(confirmBtn);
+        actionBar.add(showQrBtn);
+        actionBar.add(completeBtn);
+        actionBar.add(cancelBtn);
+
+        confirmBtn.addActionListener(e -> confirmSelectedBooking());
+        showQrBtn.addActionListener(e -> showSelectedBookingQrToken());
+        completeBtn.addActionListener(e -> completeSelectedBooking());
+        cancelBtn.addActionListener(e -> cancelSelectedBooking());
+
         panel.add(filterBar, BorderLayout.NORTH);
         panel.add(new JScrollPane(bookingTable), BorderLayout.CENTER);
+        panel.add(actionBar, BorderLayout.SOUTH);
         return panel;
     }
 
@@ -366,6 +405,28 @@ public class SkillLedgerFrame extends JFrame {
         }
     }
 
+    private void bookSelectedSkill() {
+        Skill skill = getSelectedSkill();
+        if (skill == null) {
+            return;
+        }
+        if (skill.isDeleted()) {
+            showError("Deleted listings cannot be booked.");
+            return;
+        }
+        if (skill.getTutorId() == currentUser.getUserId()) {
+            showError("You cannot book your own skill listing.");
+            return;
+        }
+
+        refreshCurrentUserHeader();
+        BookSkillDialog dialog = new BookSkillDialog(this, controller, currentUser, skill);
+        dialog.setVisible(true);
+        if (dialog.isBooked()) {
+            refreshAfterFinancialChange(false);
+        }
+    }
+
     private void viewSelectedSkill() {
         Skill skill = getSelectedSkill();
         if (skill == null) {
@@ -477,9 +538,9 @@ public class SkillLedgerFrame extends JFrame {
         Booking.Status status = ALL_OPTION.equals(statusText) ? null : Booking.Status.valueOf(statusText);
 
         try {
-            List<Booking> bookings = controller.searchBookings(currentUser, keyword, status);
+            displayedBookings = controller.searchBookings(currentUser, keyword, status);
             bookingTableModel.setRowCount(0);
-            for (Booking b : bookings) {
+            for (Booking b : displayedBookings) {
                 bookingTableModel.addRow(new Object[]{
                         b.getBookingId(),
                         b.getSkillTitle() != null ? b.getSkillTitle() : ("Skill " + b.getSkillId()),
@@ -494,6 +555,166 @@ public class SkillLedgerFrame extends JFrame {
             }
         } catch (SQLException ex) {
             showError("Failed to load bookings: " + ex.getMessage());
+        }
+    }
+
+    private Booking getSelectedBooking() {
+        int row = bookingTable.getSelectedRow();
+        if (row < 0 || row >= displayedBookings.size()) {
+            JOptionPane.showMessageDialog(this, "Please select a booking first.", "No Selection",
+                    JOptionPane.INFORMATION_MESSAGE);
+            return null;
+        }
+        return displayedBookings.get(row);
+    }
+
+    private void confirmSelectedBooking() {
+        Booking booking = getSelectedBooking();
+        if (booking == null) {
+            return;
+        }
+        try {
+            String qrToken = controller.confirmBooking(booking.getBookingId(), currentUser);
+            JTextField tokenField = new JTextField(qrToken);
+            tokenField.setEditable(false);
+            JPanel msg = new JPanel(new BorderLayout(4, 6));
+            msg.add(new JLabel("Booking #" + booking.getBookingId() + " confirmed! Share this QR token for attendance:"),
+                    BorderLayout.NORTH);
+            msg.add(tokenField, BorderLayout.CENTER);
+            JOptionPane.showMessageDialog(this, msg, "Booking Confirmed", JOptionPane.INFORMATION_MESSAGE);
+            loadBookings();
+        } catch (IllegalArgumentException | IllegalStateException | SecurityException ex) {
+            showError(ex.getMessage());
+        } catch (SQLException ex) {
+            showError("Failed to confirm booking: " + ex.getMessage());
+        }
+    }
+
+    private void showSelectedBookingQrToken() {
+        Booking booking = getSelectedBooking();
+        if (booking == null) {
+            return;
+        }
+        if (booking.getQrToken() == null || booking.getQrToken().isEmpty()) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "No QR token has been generated for this booking yet.\nThe tutor must confirm the booking first.",
+                    "QR Token Unavailable",
+                    JOptionPane.INFORMATION_MESSAGE
+            );
+            return;
+        }
+        JTextField tokenField = new JTextField(booking.getQrToken(), 28);
+        tokenField.setEditable(false);
+        tokenField.selectAll();
+        JPanel msg = new JPanel(new BorderLayout(4, 6));
+        msg.add(new JLabel("QR Token for Booking #" + booking.getBookingId() + " (" + booking.getStatus() + "):"),
+                BorderLayout.NORTH);
+        msg.add(tokenField, BorderLayout.CENTER);
+        JOptionPane.showMessageDialog(this, msg, "Session QR Token", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    private void completeSelectedBooking() {
+        Booking booking = getSelectedBooking();
+        if (booking == null) {
+            return;
+        }
+        if (booking.getStatus() != Booking.Status.CONFIRMED) {
+            showError("Only CONFIRMED bookings can be verified and completed.");
+            return;
+        }
+
+        JTextField tokenInput = new JTextField(24);
+        JComboBox<String> ratingBox = new JComboBox<>(new String[]{"5.0", "4.5", "4.0", "3.5", "3.0", "2.0", "1.0"});
+
+        JPanel panel = new JPanel(new GridLayout(4, 1, 4, 6));
+        panel.add(new JLabel("Enter QR Token for Booking #" + booking.getBookingId() + ":"));
+        panel.add(tokenInput);
+        panel.add(new JLabel("Rate Tutor (1.0 - 5.0):"));
+        panel.add(ratingBox);
+
+        int result = JOptionPane.showConfirmDialog(
+                this,
+                panel,
+                "Verify QR & Release Escrow",
+                JOptionPane.OK_CANCEL_OPTION,
+                JOptionPane.PLAIN_MESSAGE
+        );
+        if (result != JOptionPane.OK_OPTION) {
+            return;
+        }
+
+        try {
+            String enteredToken = tokenInput.getText();
+            BigDecimal rating = new BigDecimal(String.valueOf(ratingBox.getSelectedItem()));
+            if (controller.completeBooking(booking.getBookingId(), enteredToken, rating, currentUser)) {
+                JOptionPane.showMessageDialog(
+                        this,
+                        "Attendance verified! Escrow credits (" + booking.getCalculatedCredits()
+                                + ") released to tutor and reputation updated.",
+                        "Session Completed",
+                        JOptionPane.INFORMATION_MESSAGE
+                );
+                refreshAfterFinancialChange(true);
+            }
+        } catch (IllegalArgumentException | IllegalStateException | SecurityException ex) {
+            showError(ex.getMessage());
+        } catch (SQLException ex) {
+            showError("Failed to complete booking: " + ex.getMessage());
+        }
+    }
+
+    private void cancelSelectedBooking() {
+        Booking booking = getSelectedBooking();
+        if (booking == null) {
+            return;
+        }
+        if (booking.getStatus() != Booking.Status.PENDING && booking.getStatus() != Booking.Status.CONFIRMED) {
+            showError("Only PENDING or CONFIRMED bookings can be cancelled.");
+            return;
+        }
+
+        int confirm = JOptionPane.showConfirmDialog(
+                this,
+                "Cancel Booking #" + booking.getBookingId() + " and refund "
+                        + booking.getCalculatedCredits() + " escrowed credits to the learner?",
+                "Confirm Cancel & Refund",
+                JOptionPane.YES_NO_OPTION,
+                JOptionPane.WARNING_MESSAGE
+        );
+        if (confirm != JOptionPane.YES_OPTION) {
+            return;
+        }
+
+        try {
+            if (controller.cancelBooking(booking.getBookingId(), currentUser)) {
+                JOptionPane.showMessageDialog(
+                        this,
+                        "Booking cancelled and " + booking.getCalculatedCredits()
+                                + " credits refunded to available balance.",
+                        "Refund Completed",
+                        JOptionPane.INFORMATION_MESSAGE
+                );
+                refreshAfterFinancialChange(false);
+            }
+        } catch (IllegalArgumentException | IllegalStateException | SecurityException ex) {
+            showError(ex.getMessage());
+        } catch (SQLException ex) {
+            showError("Failed to cancel booking: " + ex.getMessage());
+        }
+    }
+
+    private void refreshAfterFinancialChange(boolean refreshSkills) {
+        refreshCurrentUserHeader();
+        loadBookings();
+        if (currentUser.canManageAllUsers()) {
+            loadLedgerByInput();
+            loadUsers();
+        } else {
+            loadLedgerForUser(currentUser.getUserId());
+        }
+        if (refreshSkills) {
+            loadSkills();
         }
     }
 
