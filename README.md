@@ -147,6 +147,7 @@ All seeded accounts share the password **`password123`**:
 | **Student** | `B032610855` | Muhammad Jamal Affiq Bin Athekur Rahman | `3.75` / `3.75` |
 | **Student** | `B032610854` | Eugene Raj A/L Alvin Peter | `8.00` / `2.00` |
 | **Student** | `B032610890` | Aina Sofea Binti Roslan | `12.50` / `0.00` |
+| **Student** | `B032610912` | Daniel Lim Wei Jie | `10.00` / `0.00` |
 | **Admin** | `ADMIN001` | Dr. Noraniza Binti Md Jani | `15.00` / `0.00` |
 
 ---
