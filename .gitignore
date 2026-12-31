@@ -28,3 +28,4 @@ config/db.properties
 
 # Compiled output
 out/
+bin/
