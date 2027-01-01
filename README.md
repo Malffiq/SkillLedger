@@ -13,7 +13,6 @@
 - [Database Schema](#-database-schema)
 - [Getting Started](#-getting-started)
 - [Demo Accounts](#-demo-accounts)
-- [Verification & Self-Test](#-verification--self-test)
 - [Project Status](#-project-status)
 
 ---
@@ -149,18 +148,6 @@ All seeded accounts share the password **`password123`**:
 | **Student** | `B032610890` | Aina Sofea Binti Roslan | `12.50` / `0.00` |
 | **Student** | `B032610912` | Daniel Lim Wei Jie | `10.00` / `0.00` |
 | **Admin** | `ADMIN001` | Dr. Noraniza Binti Md Jani | `15.00` / `0.00` |
-
----
-
-## 🧪 Verification & Self-Test
-
-Run the standalone, non-destructive self-test suite (tests password hashing, OOP polymorphism, weighted credit math, matchmaking, ZXing QR round-trip, OpenPDF export, and JFreeChart rendering):
-
-```powershell
-java "-Djava.awt.headless=true" -cp "out/production/SkillLedger;lib/*" util.SkillLedgerSelfTest
-```
-
-For the live presentation checklist, see [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md).
 
 ---
 
